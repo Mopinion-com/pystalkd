@@ -6,7 +6,7 @@ import socket
 from datetime import timedelta
 from .Job import Job
 
-__license__ = '''
+__license__ = """
 Copyright (C) 2008-2014 Andreas Bolka
 Copyright (c) 2019 Gabriel Menezes
 
@@ -29,12 +29,12 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-'''
-__version__ = '1.3.0'
+"""
+__version__ = "1.3.0"
 
-DEFAULT_HOST = 'localhost'
+DEFAULT_HOST = "localhost"
 DEFAULT_PORT = 11300
-DEFAULT_PRIORITY = 2 ** 31
+DEFAULT_PRIORITY = 2**31
 DEFAULT_TTR = 120
 
 
@@ -77,12 +77,17 @@ def total_seconds(td):
     :rtype: int
     """
     # microseconds is not used, since i have to convert it to int to use in beanstalkd
-    return int(((td.seconds + td.days * 24 * 3600) * 10 ** 6) / 10 ** 6)
+    return int(((td.seconds + td.days * 24 * 3600) * 10**6) / 10**6)
 
 
 class Connection(object):
-    def __init__(self, host=DEFAULT_HOST, port=DEFAULT_PORT, parse_yaml=True,
-                 connect_timeout=socket.getdefaulttimeout()):
+    def __init__(
+        self,
+        host=DEFAULT_HOST,
+        port=DEFAULT_PORT,
+        parse_yaml=True,
+        connect_timeout=socket.getdefaulttimeout(),
+    ):
         self.port = port
         self.host = host
         if parse_yaml:
@@ -93,16 +98,50 @@ class Connection(object):
 
         self.parse_yaml = parse_yaml
 
-        self.server_errors = ["OUT_OF_MEMORY", "INTERNAL_ERROR", "BAD_FORMAT", "UNKNOWN_COMMAND"]
+        self.server_errors = [
+            "OUT_OF_MEMORY",
+            "INTERNAL_ERROR",
+            "BAD_FORMAT",
+            "UNKNOWN_COMMAND",
+        ]
 
         self._connect_timeout = connect_timeout
-        self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        # Auto-detect IPv6 vs IPv4 based on host
+        self._socket_protocol = (
+            socket.AF_INET6 if self._is_ipv6_host(host) else socket.AF_INET
+        )
+        self._socket = socket.socket(self._socket_protocol, socket.SOCK_STREAM)
         self.connect()
+
+    def _is_ipv6_host(self, host):
+        """Detect if host is IPv6 address"""
+        if not host:
+            return False
+        # Check for IPv6 indicators
+        if ":" in host and "[" not in host:
+            # Simple IPv6 address without brackets
+            return True
+        elif host.startswith("[") and host.endswith("]"):
+            # IPv6 address with brackets
+            return True
+        elif host.lower() in ["localhost", "127.0.0.1"]:
+            # Localhost defaults to IPv4
+            return False
+        else:
+            # Try to parse as IPv6
+            try:
+                import ipaddress
+
+                ip = ipaddress.ip_address(host)
+                return isinstance(ip, ipaddress.IPv6Address)
+            except (ImportError, ValueError):
+                # If ipaddress module not available or invalid IP, assume IPv4
+                return False
 
     def connect(self):
         """Connect to beanstalkd server."""
         if not self._socket:
-            self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self._socket = socket.socket(self._socket_protocol, socket.SOCK_STREAM)
         self._socket.settimeout(self._connect_timeout)
         SocketError.wrap(self._socket.connect, (self.host, self.port))
 
@@ -141,10 +180,10 @@ class Connection(object):
             mem_view = mem_view[0:n_bytes]
             byte_list.append(mem_view.tobytes())
             test_protocol_end = mem_view[-2:]
-            if test_protocol_end == b'\r\n' or len(test_protocol_end) < 2:
+            if test_protocol_end == b"\r\n" or len(test_protocol_end) < 2:
                 break
 
-        return b''.join(byte_list)
+        return b"".join(byte_list)
 
     def send(self, command, *args):
         """
@@ -155,13 +194,13 @@ class Connection(object):
         :rtype: (str, bytearray)
         """
 
-        args = [bytes(str(s), 'utf8') if not isinstance(s, bytes) else s for s in args]
+        args = [bytes(str(s), "utf8") if not isinstance(s, bytes) else s for s in args]
 
         # from here args is list of bytes
         """:type args: list of bytes"""
 
-        tokens = [command.encode('utf8')] + args
-        command = b" ".join(tokens) + b'\r\n'
+        tokens = [command.encode("utf8")] + args
+        command = b" ".join(tokens) + b"\r\n"
         SocketError.wrap(self._socket.sendall, command)
 
         response = self._recv()
@@ -224,25 +263,31 @@ class Connection(object):
 
         """
         if raw:
-            assert isinstance(body, bytes), 'Job body must be a bytes instance'
+            assert isinstance(body, bytes), "Job body must be a bytes instance"
         else:
-            assert isinstance(body, str), 'Job body must be a str instance'
+            assert isinstance(body, str), "Job body must be a str instance"
 
         if isinstance(ttr, timedelta):
             ttr = total_seconds(ttr)
         if isinstance(delay, timedelta):
             delay = total_seconds(delay)
-        ok_status = ['INSERTED']
-        error_status = ['JOB_TOO_BIG', 'BURIED', 'DRAINING', 'EXPECTED_CRLF']
+        ok_status = ["INSERTED"]
+        error_status = ["JOB_TOO_BIG", "BURIED", "DRAINING", "EXPECTED_CRLF"]
         if raw:
             body_len = bytes(str(len(body)), "utf8") + b"\r\n"
         else:
 
             body_len = str(len(body.encode("utf8"))) + "\r\n"
 
-        status, job = self.send_command("put", priority, delay, ttr, body_len + body,
-                                        ok_status=ok_status,
-                                        error_status=error_status)
+        status, job = self.send_command(
+            "put",
+            priority,
+            delay,
+            ttr,
+            body_len + body,
+            ok_status=ok_status,
+            error_status=error_status,
+        )
 
         return int(job)
 
@@ -293,7 +338,9 @@ class Connection(object):
             args = []
         else:
             command = "reserve-with-timeout"
-            args = [timeout, ]
+            args = [
+                timeout,
+            ]
         ok_status = ["RESERVED", "DEADLINE_SOON", "TIMED_OUT"]
         status, body = self.send_command(command, *args, ok_status=ok_status)
         if status == "TIMED_OUT":
@@ -315,7 +362,13 @@ class Connection(object):
         :return: count of kicked jobs
         :rtype: int
         """
-        _, body = self.send_command("kick", bound, ok_status=["KICKED", ])
+        _, body = self.send_command(
+            "kick",
+            bound,
+            ok_status=[
+                "KICKED",
+            ],
+        )
         return int(body)
 
     def kick_job(self, job_id):
@@ -327,8 +380,9 @@ class Connection(object):
         :return: job_id
         :rtype: int
         """
-        _, body = self.send_command("kick-job", job_id, ok_status=["KICKED"],
-                                    error_status=["NOT_FOUND"])
+        _, body = self.send_command(
+            "kick-job", job_id, ok_status=["KICKED"], error_status=["NOT_FOUND"]
+        )
 
     def delete(self, job_id):
         """
@@ -338,7 +392,16 @@ class Connection(object):
         :type job_id: int
         """
 
-        self.send_command("delete", job_id, ok_status=["DELETED", ], error_status=["NOT_FOUND", ])
+        self.send_command(
+            "delete",
+            job_id,
+            ok_status=[
+                "DELETED",
+            ],
+            error_status=[
+                "NOT_FOUND",
+            ],
+        )
 
     def peek(self, job_id):
         """Peek at job `job_id`
@@ -349,7 +412,9 @@ class Connection(object):
         :rtype: Job | None
         """
 
-        status, body = self.send_command('peek', job_id, ok_status=["NOT_FOUND", "FOUND"])
+        status, body = self.send_command(
+            "peek", job_id, ok_status=["NOT_FOUND", "FOUND"]
+        )
 
         if status == "NOT_FOUND":
             return None
@@ -384,7 +449,7 @@ class Connection(object):
         :return: Job if found else None
         :rtype: Job | None
         """
-        return self._peek_state('delayed')
+        return self._peek_state("delayed")
 
     def peek_buried(self):
         """Peek at next buried job. Returns a Job, or None.
@@ -392,7 +457,7 @@ class Connection(object):
         :return: Job if found else None
         :rtype: Job | None
         """
-        return self._peek_state('buried')
+        return self._peek_state("buried")
 
     def _parse_yaml(self, body):
 
@@ -503,7 +568,9 @@ class Connection(object):
         """
         self._check_name_size(name)
 
-        _, body = self.send_command("ignore", name, ok_status=["WATCHING"], error_status=["NOT_IGNORED"])
+        _, body = self.send_command(
+            "ignore", name, ok_status=["WATCHING"], error_status=["NOT_IGNORED"]
+        )
 
         return int(body)
 
@@ -530,7 +597,9 @@ class Connection(object):
 
         """
         self._check_name_size(name)
-        _, body = self.send_command("stats-tube", name, ok_status=["OK"], error_status=["NOT_FOUND"])
+        _, body = self.send_command(
+            "stats-tube", name, ok_status=["OK"], error_status=["NOT_FOUND"]
+        )
         return self._parse_yaml(body)
 
     def pause_tube(self, name, delay):
@@ -545,7 +614,9 @@ class Connection(object):
         if isinstance(delay, timedelta):
             delay = total_seconds(delay)
 
-        self.send_command("pause-tube", name, delay, ok_status=["PAUSED"], error_status=["NOT_FOUND"])
+        self.send_command(
+            "pause-tube", name, delay, ok_status=["PAUSED"], error_status=["NOT_FOUND"]
+        )
 
     def release(self, job_id, priority=DEFAULT_PRIORITY, delay=0):
         """Release a reserved job back into the ready queue.
@@ -562,8 +633,14 @@ class Connection(object):
         if isinstance(delay, timedelta):
             delay = total_seconds(delay)
         # BURIED is considered an error because, acording to the protocol, "BURIED\r\n if the server ran out of memory trying to grow the priority queue data structure."
-        self.send_command("release", job_id, priority, delay, ok_status=["RELEASED"],
-                          error_status=["BURIED", "NOT_FOUND"])
+        self.send_command(
+            "release",
+            job_id,
+            priority,
+            delay,
+            ok_status=["RELEASED"],
+            error_status=["BURIED", "NOT_FOUND"],
+        )
 
     def bury(self, job_id, priority=DEFAULT_PRIORITY):
         """Bury a job, by job id.
@@ -574,7 +651,9 @@ class Connection(object):
         :type priority: int
 
         """
-        self.send_command("bury", job_id, priority, ok_status=["BURIED"], error_status=["NOT_FOUND"])
+        self.send_command(
+            "bury", job_id, priority, ok_status=["BURIED"], error_status=["NOT_FOUND"]
+        )
 
     def touch(self, job_id):
         """Touch a job, by `job_id`, requesting more time to work on a reserved
@@ -583,7 +662,9 @@ class Connection(object):
         :param job_id: job id
         :type job_id: int
         """
-        self.send_command("touch", job_id, ok_status=["TOUCHED"], error_status=["NOT_FOUND"])
+        self.send_command(
+            "touch", job_id, ok_status=["TOUCHED"], error_status=["NOT_FOUND"]
+        )
 
     def stats_job(self, job_id):
         """Return a dict of stats about a job, by job id.
@@ -596,5 +677,7 @@ class Connection(object):
         :rtype: dict | str
 
         """
-        _, body = self.send_command("stats-job", job_id, ok_status=["OK"], error_status=["NOT_FOUND"])
+        _, body = self.send_command(
+            "stats-job", job_id, ok_status=["OK"], error_status=["NOT_FOUND"]
+        )
         return self._parse_yaml(body)
